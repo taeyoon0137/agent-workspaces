@@ -77,9 +77,17 @@ Use a project workspace for shared facts and original records (empty CTX_TASK_ID
 - [POL-076] [POL-077] Only the parent or coordinator writes the records; children report upward. Secrets, tokens, and credentials are never stored.
 - Layout, caps, `ctx` commands, fact records, checkpoints, workspace-local skills, and legacy handling: `skills/workspace-context` — load it before any record write, before opening any single record, and before loading a local skill listed in `CONTEXT.md`. Creating or updating a local skill: `skills/workspace-skill-create`.
 
-### Explicit handoff
+### Find and resume work
 
-Only on a requested transfer, use bin/handoff.py from the selected Git checkout.
+Keep an up-to-date, bounded task summary at meaningful checkpoints for ongoing work.
+If SessionStart context is absent, run `/usr/bin/python3 -I ~/.agents/bin/continuity.py current`
+from the project to recover the current task. Never infer a sibling.
+When asked to find or continue work on a peer, use `bin/handoff.py find --peer ALIAS`.
+No prior export is required. Match by project, objective and next step, never recency.
+Ask if ambiguous. For a resume request use `pull SELECTION --peer ALIAS` only for the
+identified task. Use its returned key and read the restored summary with `current`.
+Do not initiate peer traffic at startup. Never store sensitive information in summaries.
+For a requested outbound transfer, use bin/handoff.py from the selected Git checkout.
 Preview the five fields, remove sensitive content, and send the reviewed digest to the selected local peer.
 On resume, list and inspect the intended packet before accepting. Bind subsequent commands to its task key.
 Never pick the most recent task implicitly. Recheck local authority and facts. See HANDOFF.md for limitations.

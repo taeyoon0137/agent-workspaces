@@ -80,3 +80,21 @@ boundaries. Confirm the active adapter references, approved configuration diff,
 and original project records. Test actual loading during normal use after a fresh
 start and compaction, separately for each host. Report untested behavior, backup
 location and unresolved conflicts. Do not install optional plugins automatically.
+## Optional macOS refresh
+
+After checking the repository and its access controls, run
+`/usr/bin/python3 -I ~/.agents/bin/refresh.py --install` as the logged-in user.
+This opts in to future code and instruction changes on the selected origin.
+Only enable it for a trusted GitHub HTTPS origin with noninteractive access.
+The user LaunchAgent runs at login and hourly while logged in. It skips local
+changes, other branches and origin changes, and refuses divergent history.
+It never transfers task summaries. Inspect the last outcome in
+`~/.local/state/agent-workspaces/refresh.json`. A failed check retries on the
+next run. To disable it, boot out the job with
+`launchctl bootout gui/$(id -u)/local.agent-workspaces.refresh` and move
+`~/Library/LaunchAgents/local.agent-workspaces.refresh.plist` out of LaunchAgents.
+
+When Codex omits SessionStart context, call
+`/usr/bin/python3 -I ~/.agents/bin/continuity.py current` from the project.
+It uses the bound task key or derives one from the current Codex thread.
+A different session must select the intended task before resuming it.
