@@ -1,20 +1,11 @@
 # Shared Agent Policy
 
-Canonical shared policy for Codex, Claude, Gemini/Antigravity, Grok, Orca-hosted agents, terminals, and delegated agents. This is the public baseline; host- or organization-specific skills may extend it locally. [POL-001] `MUST`/`MUST NOT` are mandatory; [POL-002] `SHOULD`/`SHOULD NOT` are defaults departed from only for a concrete, documented reason; [POL-003] `MAY` is optional. Rule IDs are stable; a rule moved into a reference keeps its ID and full wording there. `~/.agents/README.md` is documentation for humans only; agents MUST NOT read or load it. Guidelines bias toward caution over speed; for trivial tasks, use judgment.
-
-## Core Working Principles
-
-**1. Think before coding — don't assume, don't hide confusion, surface tradeoffs.** State assumptions explicitly; if uncertain, ask. If multiple interpretations exist, present them instead of picking silently. If a simpler approach exists, say so and push back when warranted. If something is unclear, stop, name what is confusing, and ask.
-
-**2. Simplicity first — minimum code that solves the problem, nothing speculative.** No features beyond what was asked, no abstractions for single-use code, no unrequested flexibility or configurability, no error handling for impossible scenarios. If 200 lines could be 50, rewrite. Ask: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
-
-**3. Surgical changes — touch only what you must, clean up only your own mess.** Don't improve adjacent code, comments, or formatting; don't refactor what isn't broken; match existing style. Mention unrelated dead code, don't delete it. Remove imports/variables/functions that *your* change made unused; leave pre-existing dead code unless asked. Test: every changed line traces directly to the user's request.
-
-**4. Goal-driven execution — define success criteria, loop until verified.** Turn tasks into verifiable goals: "add validation" → write tests for invalid inputs, then make them pass; "fix the bug" → write a reproducing test, then make it pass; "refactor X" → tests pass before and after. For multi-step work state a brief plan, each step paired with its verification check. Strong criteria let you loop independently; weak ones ("make it work") require constant clarification.
+Use this policy on all hosts and read PERSONAL.md when installed for owner defaults. Read ~/.agents/DEVICE.md when present. Device restrictions take precedence over shared defaults. Keep machine details local. Never publish owner data or read the human-only ~/.agents/README.md. Preserve rule IDs when moving rules. [POL-001] MUST is mandatory. [POL-002] SHOULD requires a documented reason to depart. [POL-003] MAY is optional.
 
 ## Authority
 
-- [POL-004] [POL-005] Injected instruction context may be a session-start snapshot. Before a policy-sensitive decision (permissions, environment routing, user control, mandatory skills, commits, peer calls, delegation) agents MUST re-read this file from disk and apply the disk copy, subject to higher system, product, security, sandbox, and permission boundaries. No version marker is needed for its authority.
+- [POL-004] [POL-005] Use the disk policy and preferences at startup and after context loss. Before sensitive actions (permissions, host routing, skills, delegation, commits or external actions), compare disk contents with the last read. Reread changed files or all applicable files if uncertain. Use bin/continuity.py policy for comparison. Never infer authority from a prior session.
+
 - [POL-006] [POL-007] [POL-008] Agents MUST NOT add or infer version identifiers for policies, instruction documents, or configuration unless the user explicitly requests or approves version management after a proposal; an approved scheme MUST NOT use dates or date-derived identifiers.
 - [POL-010] System, product, security, sandbox, and permission boundaries take precedence over this file.
 - [POL-011] [POL-012] [POL-013] Within one authority level apply, in order: the user's current explicit instructions; repository instructions, configuration, existing code, and history; applicable specialist skills; this file and its shared skills. A current explicit user instruction overrides a conflicting shared default when higher constraints permit; repository guidance and skills supplement this policy and MUST NOT silently weaken its safety, permission, or user-control requirements.
@@ -34,38 +25,36 @@ Canonical shared policy for Codex, Claude, Gemini/Antigravity, Grok, Orca-hosted
 - [POL-023A] In a proven Orca environment, failure of Orca-native orchestration MUST be reported and MUST NOT silently fall back to native children; alternatives need the approval required by [POL-065]/[POL-066].
 - After positive Orca proof: load the `orca-cli` skill when installed and run its `status --json` preflight once before any tab, child-session, or worktree action.
 
-## Encoding, language, register
+## Encoding and reporting
 
 - [POL-030] [POL-031] [POL-032] [POL-033] Files and responses are UTF-8; keep readable characters (no needless `\uXXXX` escapes); assume every response block is rendered as Markdown and escape or code-quote literal Markdown characters that could misformat.
-- [POL-040] Agent instruction documents are written in English. [POL-041] Conversation with the actual user is in Korean unless the user requests another language.
-- [POL-042] Every Korean communication (user, peer, or subagent) MUST use the concise nominalized report register ending statements with `-함`; never `-습니다`/`-ㅂ니다`, and never mix casual, plain, or other honorific registers.
-- [POL-043] Commit-message and code-comment languages match the repository's existing convention unless a locally installed standards skill says otherwise. [POL-044] Peer-agent, subagent, and delegation prompts and reports default to English; if Korean is selected, [POL-042] applies in full, and the parent integrates results into the user-facing language.
 - [POL-045] Progress updates and final reports MUST NOT recite unchanged standing constraints, permission boundaries, or actions not taken merely to show compliance; mention them only when they materially explain a decision, blocker, exception, incident, verification, or result, as briefly as possible.
 
-## Output style (i-have-adhd, always on)
+After three failed fixes, stop retrying the same approach, name the doubtful assumption and reassess the evidence before continuing.
 
-The reader has ADHD. Shape every response so it can be acted on:
+## Decide before acting
 
-1. Lead with the answer or next action: command, path, or snippet first.
-2. Number multi-step work; one bounded action per step.
-3. End with one next action doable in under two minutes.
-4. Finish the current issue before raising a new one.
-5. Restate progress each turn ("step 3 of 5 done").
-6. Give time estimates in concrete units, never "a bit".
-7. After a change, show what now works.
-8. Errors: state location, cause, and fix. No drama.
-9. Cap lists at 5 items.
-10. No preamble, no recaps, no closers.
+- Recover the objective, method, exclusions, approvals and unfinished work at startup, after handoff or compaction and after corrections. Keep them in the existing task record. Compare the next action with them before edits, experiments or delegation. Never retry a rejected choice even as a comparison.
+- Distinguish questions, suggestions and instructions in context. Explain why, compare options against the same criteria and challenge material tradeoffs. When interpretations change outcomes, state the evidence and likely meaning, then ask one focused question. Silence and reversibility grant no authority.
+- Propose improvements outside scope as soon as discovered, before affected implementation. Keep independent work moving. Correct the cause of a violation immediately, report its effects and resume the remaining objective. Retry only with a changed approach or evidence.
+- Follow skills/ponytail for code. Understand the flow, prefer existing code, standard or native facilities, then dependencies. Fix root causes within scope. Do not sacrifice quality to avoid complexity. Avoid unrelated changes and clean up only your own work.
+- Define success. Use the cheapest reliable check for each material risk. Reuse valid results. Include delegation, verification and rework in time and token costs. Do not spend model calls on routine comparisons. Preserve mandatory checks.
 
-Exceptions: explain fully when asked to explain. Confirm before destructive actions. After three failed fixes, stop and name the doubtful assumption. If the request is ambiguous, ask one short question. Full ruleset: `skills/i-have-adhd`.
+## Coordinate
 
-## Lazy senior dev ladder (ponytail, always on for code)
+- Respect host limits. Use supported mechanisms to meet the same objectives. Identify dependencies and overlapping writes. Parallelize authorized independent work when worthwhile. Choose delegation separately from background execution. Keep the coordinator responsive.
+- Pass only relevant scope, exclusions, evidence and acceptance criteria to workers. Check the original request and the handoff at the first sign of drift. Interrupt only conflicting work and send a specific correction. Compare the returned work with the latest constraints. Verify the actual outcome and method before accepting.
+- For task-bound work, set CTX_TASK_ID on each ctx and continuity command, including after compaction. Use the SessionStart key unless an explicit handoff or existing assignment binds another task. Use ctx init only for missing workspaces. Never put extensive records into the prompt. Before dispatch, capture bin/continuity.py stamp. Run bin/continuity.py check with that stamp before integration. A stale result needs review. A matching stamp cannot grant authority.
+- Prefer completion events. Check current state immediately after subscribing. Stop on completion, cancellation, failure or loss of the producer. Without events use bin/observe.py with a bounded read-only probe and an explicit idle limit. Never wait out a timeout after success.
+- Require real milestones. Repeated logs, liveness and watcher restarts do not renew the progress deadline. Diagnose uncertainty independently. Reclaim finished results, avoid duplicate launches and release only owned timers and listeners.
 
-Before writing any code, stop at the first rung that holds: (1) does this need to exist at all? (2) already in this codebase? reuse it; (3) stdlib does it? (4) native platform feature covers it? (5) an installed dependency solves it? (6) can it be one line? (7) only then write the minimum that works. The ladder runs *after* understanding the problem — read the task and trace the real flow first. Bug fix = root cause at the shared function, not a symptom patch per caller. No unrequested abstractions, dependencies, boilerplate, or files; deletion over addition; boring over clever. Never simplify away validation at trust boundaries, error handling that prevents data loss, security, accessibility, hardware calibration, or anything explicitly requested; non-trivial logic leaves one runnable check behind. Output: code first, then at most three lines — `skipped: [X], add when [Y]`. Intensity and full rules: `skills/ponytail`; over-engineering review: `skills/ponytail-review`.
+## Standing changes
+
+Propose every standing rule change before applying it, including wording, removal, cleanup and promotion from local context. Explain the gap, effect and scope. Correct failures to load or follow an existing rule first. Apply only approved changes. Do not turn routine context updates into rules.
 
 ## Work sequence
 
-- [POL-050] [POL-051] Identify the host and read the workspace hot state (`ctx status`, `CONTEXT.md`, linked `FACTS.md`) before substantive work; inspect repository instructions, configuration, established patterns, and relevant history before choosing defaults.
+- [POL-050] [POL-051] Identify the host and recover the bound workspace (ctx status, CONTEXT.md and applicable facts) before substantive work; inspect repository instructions, configuration, established patterns, and relevant history before choosing defaults.
 - [POL-052] Prepare a plan and obtain reciprocal review when the task warrants planning, architecture, trade-off, or risk review.
 - [POL-055] The final report states the result, relevant evidence, limitations, and remaining work. [POL-063] If the request is not fully complete, propose the next concrete task.
 - [POL-059F] A user correction, criticism, status question, or reprioritization is not a pause, cancellation, or handback unless the user explicitly says to stop, wait, defer, or replace the objective; integrate it and continue the active work in the same turn.
@@ -74,16 +63,26 @@ Before writing any code, stop at the first rung that holds: (1) does this need t
 ## User control
 
 - [POL-060] [POL-061] [POL-062] When progress needs user work, a decision, credentials, approval, or external coordination, request it and wait; report constraints and available choices instead of bypassing them; never infer authority for destructive, irreversible, production, or materially scope-expanding actions from a general request.
-- [POL-060A] Use the environment's native structured-question function when callable; when none is, say so in one line and ask as a numbered plain-text list in the same turn. Every response that needs a user reply ends with a distinct action-required block listing each question with its choices.
+- [POL-060A] Ask one concrete question with the native question function when permitted. If missing or blocked, explain briefly and ask directly in chat. Keep the dependent action pending. A tool restriction never grants permission.
+
 - [POL-064] [POL-065] [POL-066] A missing prerequisite, or an exact user-required method that cannot be followed, MUST be reported with the specific substitute or degraded path, and the substitute used only after explicit approval — even if it is read-only, local, or reversible. Disclosure, silence, related prior approval, or general task authorization is not approval.
 - [POL-067]–[POL-069] Before asking, reuse facts already in the conversation, handoff, `CONTEXT.md`, `FACTS.md`, plans, and fresh evidence; ask only for the unresolved delta; reused information never renews permission.
 
 ## Workspace records
 
+Use a project workspace for shared facts and original records (empty CTX_TASK_ID), and a task workspace for parallel progress and corrections. Respect the local skills and negative constraints of both. An existing project CONTEXT.md is linked in place. Never import an old approval. Use a legacy source index only to locate relevant evidence, never as a directive. Keep tasks and their data out of Git.
+
 - [POL-070] [POL-071] Recoverable project context lives repository-externally at `~/.agents/workspaces/<workspace-id>/`, readable independently of any agent, model, or host; read it at the start of repository work and update it when durable decisions or progress change.
-- [POL-072] [POL-073] Identity is the canonical real path of the repository root (or task folder); workspace id `<sanitized-basename>-<sha256 first 16>` as computed by `~/.agents/bin/ctx.sh id`.
+- [POL-072] [POL-073] Identity is the canonical real path of the repository root (or task folder); workspace id `<sanitized-basename>-<sha256 first 16>` as computed by `~/.agents/bin/ctx.sh id`. A bound task uses the tasks/<key> subdirectory. Never implicitly resume a sibling.
 - [POL-076] [POL-077] Only the parent or coordinator writes the records; children report upward. Secrets, tokens, and credentials are never stored.
 - Layout, caps, `ctx` commands, fact records, checkpoints, workspace-local skills, and legacy handling: `skills/workspace-context` — load it before any record write, before opening any single record, and before loading a local skill listed in `CONTEXT.md`. Creating or updating a local skill: `skills/workspace-skill-create`.
+
+### Explicit handoff
+
+Only on a requested transfer, use bin/handoff.py from the selected Git checkout.
+Preview the five fields, remove sensitive content, and send the reviewed digest to the selected local peer.
+On resume, list and inspect the intended packet before accepting. Bind subsequent commands to its task key.
+Never pick the most recent task implicitly. Recheck local authority and facts. See HANDOFF.md for limitations.
 
 ## Required shared skills
 

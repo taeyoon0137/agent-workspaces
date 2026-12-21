@@ -41,7 +41,15 @@ ws_id() {
   base=$(basename "$p" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]/-/g; s/--*/-/g; s/^-//; s/-$//')
   printf '%s-%s\n' "$base" "$(sha16 "$p")"
 }
-ws_dir() { i=$(ws_id "${1:-.}") || exit 1; printf '%s/%s\n' "$WS_ROOT" "$i"; }
+ws_dir() {
+  i=$(ws_id "${1:-.}") || exit 1
+  case "${CTX_TASK_ID:-}" in
+    '') printf '%s/%s\n' "$WS_ROOT" "$i" ;;
+    *[!0-9a-f]* ) die "invalid CTX_TASK_ID" ;;
+    *) [ "${#CTX_TASK_ID}" -eq 32 ] || die "invalid CTX_TASK_ID"
+       printf '%s/%s/tasks/%s\n' "$WS_ROOT" "$i" "$CTX_TASK_ID" ;;
+  esac
+}
 
 # resolve workspace dir from an optional path argument; sets W
 resolve() { W=$(ws_dir "${1:-.}") || exit 1; [ -d "$W" ] || die "no workspace at $W (run: ctx init)"; }
@@ -143,7 +151,7 @@ TPL
 
 # ---- commands --------------------------------------------------------------------
 cmd_init() {
-  p=$(root_of "${1:-.}") || exit 1; W="$WS_ROOT/$(ws_id "$p")"
+  p=$(root_of "${1:-.}") || exit 1; W=$(ws_dir "$p") || exit 1
   kind="folder"; git -C "$p" rev-parse --show-toplevel >/dev/null 2>&1 && kind="git repository"
   mkdir -p "$W/records" "$W/artifacts/plans"
   [ -e "$W/CONTEXT.md" ] || context_template "$p" "$kind" > "$W/CONTEXT.md"
@@ -283,6 +291,7 @@ cmd_migrate() {
 }
 cmd_help() { sed -n '2,5p' "$0" | sed 's/^# \{0,1\}//'; cat <<'H'
 
+  Set CTX_TASK_ID to a 32-character lowercase hex key for a task-specific workspace.
   ctx id [path]                 workspace id for path (default: cwd, git toplevel if in a repo)
   ctx dir [path]                workspace directory
   ctx init [path]               create workspace skeleton (CONTEXT.md, INDEX.md, records/, artifacts/plans/)

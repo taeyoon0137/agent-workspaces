@@ -15,3 +15,10 @@ skills/*
 # Vercel
 # Automatically generated lock file
 .skill-lock.json
+/handoff-peers
+/DEVICE.md
+/projects/
+/backups/
+/.orca-skill-digests
+.DS_Store
+/PERSONAL.md

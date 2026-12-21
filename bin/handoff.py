@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Explicit, two-peer task handoff. No network access except send."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+os.umask(0o077)
+BIN = Path(__file__).resolve().parent
+STORE = Path.home() / ".local/state/agent-handoff"
+FIELDS = ("Objective", "Constraints", "State", "Blockers", "Next")
+
+
+def require(ok, message):
+    if not ok:
+        raise SystemExit(message)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def encode(obj):
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True).encode()
+
+
+def run(*cmd):
+    return subprocess.check_output(cmd, text=True, timeout=8).strip()
+
+
+def git(*args):
+    return run("git", "--no-optional-locks", *args)
+
+
+def project():
+    url = git("remote", "get-url", "origin")
+    match = re.fullmatch(r"(?:https://|git@|ssh://git@)([\w.-]+)[:/]([\w./-]+)", url)
+    require(match, "Use a named Git origin without embedded credentials.")
+    return digest((match[1].lower() + "/" + match[2].removesuffix(".git")).encode())
+
+
+def workspace(key):
+    require(re.fullmatch("[a-f0-9]{32}", key), "Select one task with CTX_TASK_ID.")
+    os.environ["CTX_TASK_ID"] = key
+    p = Path(run("sh", BIN / "ctx.sh", "dir"))
+    require(p.resolve() == p and not (p / "CONTEXT.md").is_symlink(), "Linked task path.")
+    return p
+
+
+def fields(text):
+    require(len(text) <= 3000 and len(text.splitlines()) <= 40 and
+            all(len(s) <= 160 for s in text.splitlines()), "Summary exceeds ctx limits.")
+    parts = {}
+    for block in text.split("\n## ")[1:]:
+        name, _, value = block.partition("\n")
+        require(name not in parts, "Duplicate section.")
+        parts[name] = value.strip()
+    return {k: parts[k] for k in FIELDS}
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+    os.replace(f.name, path)
+
+
+def packet(key, folder):
+    body = fields((folder / "CONTEXT.md").read_text())
+    require(all(body.values()) and not any(v.startswith("- (") for v in body.values()),
+            "Complete the task summary first.")
+    head = folder / ".handoff"
+    base = head.read_text().strip() if head.exists() else ""
+    return dict(task=key, project=project(), base=base, commit=git("rev-parse", "HEAD"),
+                dirty=bool(git("status", "--porcelain")), summary=body)
+
+
+def inbox(token):
+    require(re.fullmatch("[a-f0-9]{64}", token), "Invalid handoff digest.")
+    return STORE / token
+
+
+def lock(key):
+    require(re.fullmatch("[a-f0-9]{32}", key), "Invalid task.")
+    STORE.mkdir(parents=True, exist_ok=True)
+    handle = (STORE / (key + ".lock")).open("a")
+    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return handle
+
+
+def accept(token):
+    raw = inbox(token).read_bytes()
+    require(digest(raw) == token, "Damaged packet.")
+    obj = json.loads(raw)
+    require(obj["project"] == project(), "Different Git project.")
+    folder = workspace(obj["task"])
+    guard = lock(obj["task"])
+    head = folder / ".handoff"
+    base = head.read_text().strip() if head.exists() else ""
+    require(not obj["dirty"] and obj["commit"] == git("rev-parse", "HEAD")
+            and not git("status", "--porcelain"), "Uncommitted work or revision mismatch. Review only.")
+    path = folder / "CONTEXT.md"
+    if token == base:
+        require(fields(path.read_text()) == obj["summary"], "Local task changed. Review both.")
+        print("Already accepted:", obj["task"])
+        return
+    require(set(obj["summary"]) == set(FIELDS) and all(isinstance(v, str) and v.strip()
+            and "\n## " not in v for v in obj["summary"].values()), "Invalid summary.")
+    if base:
+        before = path.read_text()
+        require(obj["base"] == base and fields(before) ==
+                json.loads(inbox(base).read_bytes())["summary"], "Conflict. Both snapshots retained.")
+    else:
+        require(not obj["base"] and not folder.exists(), "Existing task or missing base. Review both.")
+        folder.mkdir(parents=True, exist_ok=False)
+        run("sh", BIN / "ctx.sh", "init")
+        before = path.read_text()
+    blocks = before.split("\n## ")
+    for i, block in enumerate(blocks):
+        name = block.partition("\n")[0]
+        if name in FIELDS:
+            blocks[i] = name + "\n" + obj["summary"][name] + "\n"
+    text = "\n## ".join(blocks)
+    require(fields(text) == obj["summary"] and before == path.read_text(), "Task changed.")
+    write(path, text.encode())
+    write(head, token.encode())
+    print("Resume with CTX_TASK_ID=" + obj["task"] + ". Recheck permissions.")
+
+
+def describe(task, summary, **metadata):
+    print(json.dumps(dict(task=task, objective=summary["Objective"][:140],
+                          next=summary["Next"][:140], **metadata), ensure_ascii=False))
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("action", choices=["tasks", "preview", "send", "receive", "list", "show", "accept"])
+    cli.add_argument("token", nargs="?", default="")
+    cli.add_argument("--peer", help="SSH alias from the local handoff-peers file")
+    args = cli.parse_args()
+    if args.action == "tasks":
+        root = workspace("0" * 32).parent
+        for folder in sorted(root.glob("*")):
+            if not re.fullmatch("[a-f0-9]{32}", folder.name):
+                continue
+            path = workspace(folder.name) / "CONTEXT.md"
+            if path.is_file():
+                try:
+                    describe(folder.name, fields(path.read_text()))
+                except (KeyError, ValueError, SystemExit):
+                    print(folder.name, "Invalid summary. Review locally.")
+    elif args.action == "receive":
+        data = sys.stdin.buffer.read(20001)
+        require(len(data) <= 20000 and digest(data) == args.token, "Invalid transfer.")
+        write(inbox(args.token), data)
+        print(args.token)
+    elif args.action == "list":
+        current = project()
+        for p in STORE.glob("?" * 64):
+            obj = json.loads(p.read_bytes())
+            if obj["project"] == current:
+                head = workspace(obj["task"]) / ".handoff"
+                current_head = head.read_text().strip() if head.exists() else ""
+                status = ("current" if current_head == p.name else
+                          "candidate" if current_head == obj["base"] else "review")
+                describe(obj["task"], obj["summary"], digest=p.name, commit=obj["commit"][:12],
+                         status=status)
+    elif args.action == "show":
+        obj = json.loads(inbox(args.token).read_bytes())
+        require(obj["project"] == project(), "Different Git project.")
+        print(json.dumps(obj, indent=2, ensure_ascii=False))
+    elif args.action == "accept":
+        accept(args.token)
+    else:
+        key = os.getenv("CTX_TASK_ID", "")
+        folder = workspace(key)
+        guard = lock(key)
+        obj = packet(key, folder)
+        data = encode(obj)
+        token = digest(data)
+        if args.action == "preview":
+            print(json.dumps(obj, indent=2, ensure_ascii=False), token, sep="\n")
+            return
+        require(args.peer and token == args.token, "Select peer and preview the exact snapshot first.")
+        peers = (BIN.parent / "handoff-peers").read_text().splitlines()
+        require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", args.peer) and args.peer in peers,
+                "Peer not allowed on this device.")
+        require(not obj["dirty"], "Commit or reconcile local code before handoff.")
+        if obj["base"]:
+            previous = json.loads(inbox(obj["base"]).read_bytes())
+            if all(obj[k] == previous[k] for k in ("summary", "commit", "project")):
+                print("Unchanged:", obj["base"])
+                return
+        write(inbox(token), data)
+        ack = subprocess.check_output(["ssh", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+              args.peer, "/usr/bin/python3 -I ~/.agents/bin/handoff.py receive " + token],
+              input=data, timeout=12)
+        require(ack.strip() == token.encode(), "No receipt. Retry the same snapshot.")
+        write(folder / ".handoff", token.encode())
+        print("Delivered for review:", token)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        raise SystemExit(str(error)) from None
