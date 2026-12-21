@@ -28,7 +28,7 @@ check_host() {
     checked=$((checked + 1))
     file="$1/$2"
     if [ -r "$file" ] && [ -f "$file" ] &&
-        grep -Fq '~/.agents/AGENTS.md' "$file" &&
+        { [ "$file" -ef "$root/AGENTS.md" ] || grep -Fq '~/.agents/AGENTS.md' "$file"; } &&
         { [ ! -f "$root/PERSONAL.md" ] || grep -Fq '~/.agents/PERSONAL.md' "$file" || grep -Fq 'PERSONAL.md' "$root/AGENTS.md"; }; then
         printf 'References present: %s\n' "$2 ($3)"
     else
