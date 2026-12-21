@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Explicit, two-peer task handoff. No network access except send."""
+"""On-demand task discovery and handoff between trusted machines."""
 import argparse
 import fcntl
 import hashlib
@@ -35,7 +35,7 @@ def run(*cmd):
 
 
 def git(*args):
-    return run("git", "--no-optional-locks", *args)
+    return run("git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args)
 
 
 def project():
@@ -94,7 +94,7 @@ def lock(key):
     return handle
 
 
-def accept(token):
+def accept(token, confirm=None):
     raw = inbox(token).read_bytes()
     require(digest(raw) == token, "Damaged packet.")
     obj = json.loads(raw)
@@ -118,6 +118,8 @@ def accept(token):
                 json.loads(inbox(base).read_bytes())["summary"], "Conflict. Both snapshots retained.")
     else:
         require(not obj["base"] and not folder.exists(), "Existing task or missing base. Review both.")
+        if confirm:
+            confirm()
         folder.mkdir(parents=True, exist_ok=False)
         run("sh", BIN / "ctx.sh", "init")
         before = path.read_text()
@@ -128,6 +130,9 @@ def accept(token):
             blocks[i] = name + "\n" + obj["summary"][name] + "\n"
     text = "\n## ".join(blocks)
     require(fields(text) == obj["summary"] and before == path.read_text(), "Task changed.")
+    if base and confirm:
+        confirm()
+        require(before == path.read_text(), "Task changed during transfer.")
     write(path, text.encode())
     write(head, token.encode())
     print("Resume with CTX_TASK_ID=" + obj["task"] + ". Recheck permissions.")
@@ -138,13 +143,113 @@ def describe(task, summary, **metadata):
                           next=summary["Next"][:140], **metadata), ensure_ascii=False))
 
 
+def peer_name(alias):
+    peers = (BIN.parent / "handoff-peers").read_text().splitlines()
+    require(alias and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", alias)
+            and alias in peers, "Choose an allowed SSH alias.")
+    return alias
+
+
+def query(peer, action, token="", expected=""):
+    require(not token or re.fullmatch("[0-9a-f]{64}", token), "Invalid selection.")
+    response = subprocess.check_output(
+        ["ssh", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", peer_name(peer),
+         "/usr/bin/python3 -I ~/.agents/bin/handoff.py serve"],
+        input=encode(dict(project=project(), action=action, token=token, expected=expected)), timeout=12)
+    return json.loads(response)
+
+
+def catalog(identity):
+    # Only inspect bounded workspace headers. Never open record or transcript archives.
+    root = Path.home() / ".agents/workspaces"
+    for path in sorted([*root.glob("*/tasks/*/CONTEXT.md"), *root.glob("*/CONTEXT.md")]):
+        legacy = path.parent.parent == root
+        key = digest(str(path.parent).encode())[:32] if legacy else path.parent.name
+        if not re.fullmatch("[0-9a-f]{32}", key) or path.resolve() != path or path.stat().st_size > 12000:
+            continue
+        try:
+            text = path.read_text()
+            match = re.search(r"^- Path: `([^`]+)`$", text, re.M)
+            if not match or not Path(match[1]).expanduser().is_absolute():
+                continue
+            directory = Path(match[1]).expanduser()
+            if not directory.is_dir():
+                continue
+            os.chdir(directory)
+            if project() != identity:
+                continue
+            expected = workspace(key)
+            if (expected.parent.parent if legacy else expected) != path.parent:
+                continue
+            summary = fields(text)
+            if any(not v or v.startswith("- (") for v in summary.values()):
+                continue
+            yield path.parent, key, summary
+        except (KeyError, ValueError, OSError, subprocess.SubprocessError, SystemExit):
+            continue
+
+
+def serve():
+    request = json.loads(sys.stdin.buffer.read(1024))
+    identity, action = request["project"], request["action"]
+    require(action in ("find", "fetch", "claim"), "Unknown request.")
+    rows = []
+    for folder, key, summary in catalog(identity):
+        selection = digest(encode([str(folder), summary, git("rev-parse", "HEAD")]))
+        if action == "find":
+            rows.append(dict(selection=selection, task=key, objective=summary["Objective"][:140],
+                             next=summary["Next"][:140]))
+        elif selection == request["token"]:
+            with lock(key):
+                obj = packet(key, folder)
+                require(summary == obj["summary"], "Selection changed. Search again.")
+                if action == "fetch":
+                    print(encode(obj).decode())
+                else:
+                    data = encode(obj)
+                    token = digest(data)
+                    require(token == request["expected"] and not obj["dirty"], "Source changed.")
+                    write(inbox(token), data)
+                    write(folder / ".handoff", token.encode())
+                    print(json.dumps(token))
+                return
+    require(action == "find", "Selection missing or changed. Search again.")
+    print(json.dumps(rows, ensure_ascii=False))
+
+
+def pull(peer, selection):
+    obj = query(peer, "fetch", selection)
+    data = encode(obj)
+    token = digest(data)
+    require(obj["project"] == project() and len(data) <= 20000, "Wrong project or oversized data.")
+    write(inbox(token), data)
+    folder = workspace(obj["task"])
+    head = folder / ".handoff"
+    if head.exists() and obj["base"] == head.read_text().strip():
+        prior = json.loads(inbox(obj["base"]).read_bytes())
+        if prior["summary"] == obj["summary"] and prior["commit"] == obj["commit"]:
+            accept(obj["base"])
+            return
+
+    def confirm():
+        require(query(peer, "claim", selection, token) == token, "Missing receipt.")
+
+    accept(token, confirm)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action", choices=["tasks", "preview", "send", "receive", "list", "show", "accept"])
+    cli.add_argument("action", choices=["find", "pull", "serve", "tasks", "preview", "send", "receive", "list", "show", "accept"])
     cli.add_argument("token", nargs="?", default="")
     cli.add_argument("--peer", help="SSH alias from the local handoff-peers file")
     args = cli.parse_args()
-    if args.action == "tasks":
+    if args.action == "serve":
+        serve()
+    elif args.action == "find":
+        print(json.dumps(query(args.peer, "find"), ensure_ascii=False, indent=2))
+    elif args.action == "pull":
+        pull(args.peer, args.token)
+    elif args.action == "tasks":
         root = workspace("0" * 32).parent
         for folder in sorted(root.glob("*")):
             if not re.fullmatch("[a-f0-9]{32}", folder.name):
@@ -188,9 +293,7 @@ def main():
             print(json.dumps(obj, indent=2, ensure_ascii=False), token, sep="\n")
             return
         require(args.peer and token == args.token, "Select peer and preview the exact snapshot first.")
-        peers = (BIN.parent / "handoff-peers").read_text().splitlines()
-        require(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", args.peer) and args.peer in peers,
-                "Peer not allowed on this device.")
+        peer_name(args.peer)
         require(not obj["dirty"], "Commit or reconcile local code before handoff.")
         if obj["base"]:
             previous = json.loads(inbox(obj["base"]).read_bytes())

@@ -101,11 +101,18 @@ def hook():
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("action", choices=["hook", "stamp", "check", "policy", "tasks"])
+    cli.add_argument("action", choices=["hook", "stamp", "check", "policy", "tasks", "current"])
     cli.add_argument("expected", nargs="?")
     args = cli.parse_args()
     if args.action == "policy":
         print(json.dumps(policy(), sort_keys=True))
+        return
+    if args.action == "current":
+        key = task_key(os.getenv("CODEX_THREAD_ID"))
+        state = snapshot(os.getcwd(), key)
+        print("CTX_TASK_ID=" + key)
+        print("Historical data only. Recheck current instructions and permissions.")
+        print(state[1] if state else "No saved task in this checkout.")
         return
     if args.action == "tasks":
         parent = directory(os.getcwd(), "0" * 32).parent
