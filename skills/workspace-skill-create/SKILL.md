@@ -1,45 +1,58 @@
 ---
 name: workspace-skill-create
-description: Create or update a workspace-local skill under ~/.agents/workspaces/<id>/skills/ when the user asks for one or accepts a proposal; load only for that creation or update, never for ordinary work.
+description: Create, update or remove a workspace-local skill, a procedure stored in ~/.agents/workspaces/<id>/skills/ for one project only. Use when the user asks to save, change or remove a repeated procedure for this project or accepts a proposal to do so. Not for global skills, skills inside a repository or ordinary work.
 ---
 
-# Workspace Skill Create
+# Create a workspace-local skill
 
-A workspace-local skill captures a procedure that recurs inside one workspace so future sessions of that workspace follow it instead of re-deriving it. It is invisible to every other workspace and to every host's skill catalog; discovery is only through `CONTEXT.md` `## Skills` ([WSC-020]–[WSC-024] in `workspace-context`).
+A local skill records a procedure that recurs in one project so later sessions follow it instead of working it out again. No other project and no host skill list shows it. Sessions find it through the project's `CONTEXT.md` and `ctx skills`, so always list it there.
 
-## When
+Local skills belong to the project, not to one task. Use an empty key, `CTX_TASK_ID=`, on every command here. Below, `ctx` stands for `sh ~/.agents/bin/ctx.sh`.
 
-- [WSKC-001] Create only after the user asked for the skill or accepted a proposal made under [WSC-023]. A proposal states the procedure name, the evidence that it recurred (record ids or the steps just executed), and the trigger sentence; it uses the user-action flow and waits.
-- [WSKC-002] Do not create a local skill for one-off work, for anything already covered by a global skill or repository instructions, or for state that belongs in records.
+## Before creating one
 
-## Layout
+- Create it only after the user asks for it or accepts your proposal. In a proposal, name the procedure, show that it recurred (record IDs or the steps just run) and state its trigger. Then wait for the answer.
+- Do not create one for one-off work, for anything a global skill or the repository's instructions already cover, or for state that belongs in a record.
 
-```
-~/.agents/workspaces/<workspace-id>/skills/<name>/
-└── SKILL.md
-```
+## Create
 
-```markdown
----
-name: <name>                      # lowercase, digits, hyphens; equals the folder name
-description: <one sentence: what it does and the exact trigger, "Use when …">
----
+1. Run `CTX_TASK_ID= ctx init`. It prints the project's directory and leaves existing files alone.
+2. Write `skills/<name>/SKILL.md` in that directory. Use lowercase letters, digits and hyphens for the name.
 
-# <Title>
+   ```markdown
+   ---
+   name: <same as the folder>
+   description: <one sentence: what it does and "Use when …">
+   ---
 
-<one line: goal and the state it assumes>
+   # <Title>
 
-## Steps
-1. <exact command or action> → verify: <observable check>
-2. …
+   <one line: the goal and the state it assumes>
 
-## Pitfalls
-- <known failure and its fix>
-```
+   ## Steps
+   1. <exact command or action> → verify: <observable check>
 
-## Rules
+   ## Pitfalls
+   - <known failure and its fix>
+   ```
 
-- [WSKC-003] Keep the skill procedural and short: numbered steps with a verification per step, exact commands and paths, known pitfalls. Target under 2,000 characters; split into two skills rather than exceed 4,000. No narrative, no restated policy, no secrets (reference the env var or the masked source instead).
-- [WSKC-004] After writing the file: add `- <name> — load when <trigger>` under `## Skills` in `CONTEXT.md` (respecting its caps), add a `decision` record stating that the skill exists and why (`ctx add decision "Local skill <name> created" -t skill`), and run `ctx check`.
-- [WSKC-005] Updating an existing local skill edits the file in place (procedures are not versioned by supersession) and adds a one-line `checkpoint` record naming what changed. Removing one deletes the folder, removes its `## Skills` line, and records a `decision`.
-- [WSKC-006] Never copy a local skill into the repository, `~/.agents/skills/`, or another workspace as part of this skill. Promotion is a separate user decision ([WSC-024]).
+3. In the project `CONTEXT.md`, add `- <name> — load when <trigger>` under `## Skills`, within the file's limits.
+4. Record why it exists:
+
+   ```sh
+   printf '%s\n' '<why this procedure needs a skill>' |
+     CTX_TASK_ID= sh ~/.agents/bin/ctx.sh add decision "Local skill <name> created" -t skill
+   ```
+
+5. Run `CTX_TASK_ID= ctx check` and fix what it reports.
+
+Aim for under 2,000 characters. Split a skill that would pass 4,000. Leave out narrative, shared policy and secrets. Name the environment variable or where a secret is kept instead of its value.
+
+## Update or remove
+
+Do either only when the user asks for it or accepts your proposal.
+
+- Update: edit the file in place and add a one-line `checkpoint` record that says what changed.
+- Remove: delete the folder and its `## Skills` line, and add a `decision` record.
+
+Do not copy a local skill into the repository, `~/.agents/skills/` or another workspace. That is a separate decision for the user.
