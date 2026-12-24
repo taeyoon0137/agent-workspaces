@@ -1,64 +1,88 @@
 ---
 name: workspace-context
-description: Read, write, and maintain the repository-external workspace records (CONTEXT.md, INDEX.md, records/, FACTS.md, artifacts/, local skills/) through the `ctx` interface; load before any checkpoint, plan, fact, or record change, before reading any single record, and before loading a workspace-local skill.
+description: Read and maintain the task and project records kept outside the repository in ~/.agents/workspaces (CONTEXT.md, INDEX.md, records, facts, plans and workspace-local skills) with ctx.sh. Use before saving a decision, correction, result, blocker, checkpoint, plan or fact, before opening any record, before resuming recorded work and before loading a workspace-local skill.
 ---
 
-# Workspace Context
+# Workspace context
 
-Durable per-repository memory lives outside the repository at `~/.agents/workspaces/<workspace-id>/`. `CONTEXT.md` is a small fixed-schema hot-state file that is **replaced, never appended**; everything else is a separate record file discoverable through `INDEX.md`. The interface is `~/.agents/bin/ctx.sh` (POSIX sh; invoke as `sh ~/.agents/bin/ctx.sh …`; `ctx` below is shorthand for that).
+Records survive context loss because they live outside the repository and the conversation. `CONTEXT.md` describes only the present, so overwrite what is out of date and never use it as a log. Everything else is one record per file, found through `INDEX.md`.
 
-## Layout
+Run `sh ~/.agents/bin/ctx.sh COMMAND` from the project directory. Below, `ctx` stands for `sh ~/.agents/bin/ctx.sh`. `ctx help` lists every command.
 
-| Path | Role | Read when |
+## Choose the workspace
+
+The directory follows the checkout's Git root, or the folder itself outside Git. `ctx dir` prints it. Each linked worktree or clone has its own, so from a worktree reach the shared project records by passing the main checkout, the first line of `git worktree list`, as the last argument: `CTX_TASK_ID= ctx facts /path/to/main`.
+
+| Prefix | Records | Use for |
 |---|---|---|
-| `CONTEXT.md` | Hot state only: Identity, Objective, Constraints, State, Blockers, Next, Records, Skills. Hard caps **3,000 Unicode characters / 40 lines / 160 characters per line** (`CTX_MAX_CHARS`, `CTX_MAX_LINES`, `CTX_LINE_MAX`). | Every startup, before relying on conversation history. |
-| `INDEX.md` | One generated line per record: id, type, status, created, title, tags, read-when. | When the hot state points at a record, or when searching for prior decisions or evidence. |
-| `records/<T>-<NNNN>-<slug>.md` | One record per file with flat YAML frontmatter (`id`, `type`, `status`, `title`, `tags`, `created`, optional `read-when`, `supersedes`). Types: `decision` (D), `checkpoint` (C), `evidence` (E), `blocker` (B), `fact` (F), `history` (H). Statuses: `current`, `superseded`, `deferred`, `resolved`, `disputed`. Body caps: fact 300, blocker 400, checkpoint 600, decision 800 characters; title 80; evidence and history unlimited. | Only the single record whose `read-when` trigger or id matches the current action. |
-| `FACTS.md` | **Generated** by `ctx index` from `records/F-*.md`: one line per non-superseded fact (id, status, title, first body line). Never hand-edited. | Startup; before asking the user anything already answered. `ctx facts` prints the same view. |
-| `skills/<name>/SKILL.md` | Workspace-local skills: repeatable procedures valid only for this workspace (see Local skills). | Only when `CONTEXT.md` `## Skills` names it for the current action. |
-| `artifacts/` | Everything that is not a record: `artifacts/plans/<dated-slug>.md` (plans and checklists; `CONTEXT.md` links the active one), `artifacts/reports/`, and free-form subfolders for scripts or generated outputs. | When the hot state or a record points at a file there. |
+| `CTX_TASK_ID=KEY` | `<workspace>/tasks/KEY/` | This task's state, decisions, checkpoints, blockers, evidence and plans. KEY comes from SessionStart or `continuity.py current`. |
+| `CTX_TASK_ID=` (empty) | `<workspace>/` | What later tasks in this project need: reusable facts, project status and local skills. |
 
-## Rules
+A record written under one prefix is invisible under the other. Without a prefix, an inherited CTX_TASK_ID applies if there is one, otherwise the project. Always write the prefix.
 
-- [WSC-001] Workspace identity: a Git repository is identified by the canonical real path of its root, a non-repository task by the canonical real path of its folder; the workspace id is `<sanitized-basename>-<sha256(path) first 16 hex>` and the directory is `~/.agents/workspaces/<workspace-id>/`. `ctx id` and `ctx dir` compute both; `ctx init` creates the skeleton.
-- [WSC-002] Startup: run `ctx status`, read `CONTEXT.md` and the linked `FACTS.md`, and read `INDEX.md` only as far as the `## Records` section points. Never open, grep, glob, summarize, preload, or bulk-read `records/`; open one record at a time through `ctx show <id>` for a matching `read-when` trigger, an id named in the hot state, or an explicit parent handoff.
-- [WSC-003] Writing: every material event (decision, phase change, delegated result, blocker found or cleared, user choice, reusable fact, evidence worth keeping) becomes **one new record** via `ctx add`, plus an in-place update of the affected `CONTEXT.md` field. Prose, chronology, rationale, and evidence never enter `CONTEXT.md`; it holds the conclusion and the record id. `## Records` lists only `current`/`deferred` records, one line each (`- <id> <title> — read when <trigger>`), at most 10 lines.
-- [WSC-004] Cap enforcement: `ctx status` returns exit 1 when `CONTEXT.md` exceeds a cap; `ctx add` refuses a title or body over its type cap; `ctx check` fails on any over-cap line, title, or body. An over-cap write is invalid: keep the one-sentence conclusion in the capped record and move detail into an `evidence` record. There is no user consultation step and no headroom target; the cap is the contract.
-- [WSC-004A] Brevity is mandatory in every record and hot-state field: one conclusion per record, statement first, no narrative, no restated constraints, no tool output. A fact is one sentence plus its scope and evidence pointer. Length that "might be useful later" goes to an `evidence` record with a precise `read-when`.
-- [WSC-005] Supersession, not deletion: a changed decision is a new record with `-s <old-id>` (the old one becomes `superseded`); a cleared blocker is `ctx set <id> status resolved`. Records are never edited to rewrite history and never deleted; provenance stays in the record body.
-- [WSC-006] `INDEX.md` and `FACTS.md` are generated (`ctx index`) and must be fresh after every record write; `ctx check` validates caps, section schema, frontmatter, id uniqueness, index and facts freshness, final newlines, local-skill listing, and that every id referenced by `CONTEXT.md` exists. Run `ctx check` before ending a turn that touched the workspace.
-- [WSC-007] Ownership: only the parent or coordinating agent writes `CONTEXT.md`, `INDEX.md`, `records/`, `FACTS.md`, and plans; child agents report candidate records upward. All writes are secret-free (no tokens, credentials, cookies, raw `.env`), UTF-8, LF, final newline.
-- [WSC-008] Negative constraints, deferred user choices, unresolved blockers, and active authority always remain in `CONTEXT.md` `## Constraints`/`## Blockers`; a record may hold their history but is never their only location.
-- [POL-078] Residual `.omx`/`.omc` state and historical session artifacts are not authoritative current guidance unless the user explicitly directs otherwise.
+`no workspace` means nothing has been saved under that prefix yet. Before the first save there, run `ctx init` once with the same prefix and fill in the sections of the new `CONTEXT.md`. This applies to the project as well as to each task.
+
+## Start or resume
+
+1. SessionStart restores only the task's Objective, Constraints, State, Blockers and Next. Also read the task's `CONTEXT.md`, which `CTX_TASK_ID=KEY ctx status` names, because its Records list and their triggers are not restored. Read it again whenever you come back to this task from other work.
+2. Read the project's `CONTEXT.md` (`CTX_TASK_ID= ctx status`) for constraints and blockers that apply to every task, then run `CTX_TASK_ID= ctx facts` and `CTX_TASK_ID= ctx skills`. Do this before asking the user something that may already be answered.
+3. Open one record at a time with `ctx show ID`, only when its `read-when` matches the current action, `CONTEXT.md` names it or a handoff names it. Search with `ctx find REGEX`. Never open, grep or bulk-read `records/`.
+
+Saved state is past observation. It grants no permission, and current instructions prevail.
+
+## Save
+
+Only the coordinating agent writes. Workers report candidate records to it. On each material decision, correction, phase change, completed change, delegated result, user choice, validation result, reusable fact, evidence worth keeping, or blocker found or cleared, before the next action:
+
+1. Add one record. The body comes from stdin:
+
+   ```sh
+   printf '%s\n' 'Ship behind a flag. The user chose this over a staged rollout.' |
+     CTX_TASK_ID=KEY sh ~/.agents/bin/ctx.sh add decision "Ship behind a flag" -t release -r "changing the rollout"
+   ```
+
+   `ctx add` prints the record's path after writing it. If it fails, nothing was saved unless the message says `recorded`. Fix the cause and never report an unsaved record as done. After `recorded`, run `ctx index` instead of adding the record again.
+
+2. Update `CONTEXT.md`, keeping its section headings. Put the conclusion and the record ID there, not the reasoning or history.
+3. If the task has a plan, update the changed items in both the plan file and the host's plan tool. A chat message does not count as an update. Do not rescan a plan when nothing changed.
+
+Before a turn ends, check each plan item. Mark it completed only if it is, and otherwise write its remaining work or blocker. If you changed any record, run `ctx check` with the same prefix and fix what it reports.
+
+Save each conclusion when you reach it. A late save loses what compaction already dropped and runs into the limits. After every 20 tool calls without a save a hook reminds you. It is a backstop, not the schedule.
+
+### CONTEXT.md
+
+Sections: Identity, Objective, Constraints, State, Blockers, Next, Targets, Records, Skills. Limits: 3,000 characters, 160 characters per line and 40 lines, not counting headings and blank lines. The next start cannot restore a file with too many characters or lines, so move detail into a record. Do not ask to exceed the limit.
+
+- Constraints and Blockers must keep every exclusion, deferred user choice, unresolved blocker and approval now in force (what was approved, for which target, and its limits). A record may add history but is never their only location.
+- Targets lists every other directory the task covers, one `- /absolute/path` per line. Leave it empty when there is none.
+- Records lists at most 10 `current` or `deferred` records as `- <id> <title> — read when <trigger>`.
+- Skills lists each local skill as `- <name> — load when <trigger>`.
+
+### Records
+
+| Type | Body limit | Contents |
+|---|---|---|
+| `decision` | 800 | A choice and its reason. |
+| `checkpoint` | 600 | Before switching to other work or after a worker or dependency event: scope, owner, state, blockers, evidence pointer and next action. |
+| `blocker` | 400 | What is blocked, by what, and who must act. |
+| `fact` | 300 | A stable fact, user choice, approval state (never a secret), or exact identifier or path likely to be needed again. |
+| `evidence`, `history` | none | Detail that does not fit above. Give it a precise `read-when`. |
+
+- Write one conclusion per record, statement first, with no narrative or repeated constraints. Titles are at most 80 characters.
+- Record a fact as soon as later sessions are likely to need it or the same question has come up twice. Put one sentence first, then its scope, source, and how long it stays valid. Check it against its source before recording and again before relying on it if it may have changed.
+- Never delete a record or rewrite its history. Replace a changed decision or fact with `ctx add … -s OLD_ID`, which marks the old one superseded. Close a blocker with `ctx set ID status resolved`. Mark a stale or contested fact `disputed`, and keep both records when sources conflict. A record can also be `deferred`.
+- `INDEX.md` and `FACTS.md` are generated. Never edit them by hand. Run `ctx index` if `ctx check` calls them stale.
+- Never store tokens, credentials, cookies, `.env` contents, transcripts or raw tool output.
+
+Put plans in `artifacts/plans/<date>-<name>.md`, reports in `artifacts/reports/` and other files in `artifacts/`, all under the directory that `ctx dir` prints for the same prefix and never in the repository. Link the active plan from `CONTEXT.md`. Old `.omx` and `.omc` state and session artifacts are not current guidance unless the user says so.
 
 ## Local skills
 
-- [WSC-020] A workspace-local skill lives at `~/.agents/workspaces/<workspace-id>/skills/<name>/SKILL.md` with standard frontmatter (`name` equal to the folder, `description` naming the trigger). It is visible only to sessions of that workspace: no host scans the folder, nothing is written into the repository, and other workspaces are unaffected.
-- [WSC-021] Discovery happens through `CONTEXT.md` only: `## Skills` lists every local skill as `- <name> — load when <trigger>`. At startup read that section; load a local skill (`cat` its `SKILL.md`) only when its trigger matches the current action. `ctx skills` lists them; `ctx check` fails when the listing and the folder disagree.
-- [WSC-022] Local skills hold procedure (how): exact commands, order, checks, and pitfalls for a task that recurs in this workspace. State, decisions, facts, and evidence stay in records. A local skill never restates shared policy or global skills.
-- [WSC-023] Propose a local skill to the user — through the user-action flow — when the same multi-step procedure has been executed at least twice in this workspace, or when a sequential procedure with more than three ordered steps was reconstructed from records or conversation. Create one without a proposal only when the user asks. Creation and updates follow the global `workspace-skill-create` skill.
-- [WSC-024] Promote a local skill to `~/.agents/skills/` only when the user asks or the same procedure is needed in a second workspace.
+A local skill is a procedure that recurs in this project: exact commands, order, checks and pitfalls. It lives in the project workspace at `skills/<name>/SKILL.md` and no host lists it, so `ctx skills` and the project `CONTEXT.md` are the only ways to find it. Read its `SKILL.md` only when its trigger matches the current action.
 
-## Tracking and checkpoints (formerly workspace-records.md)
+Propose one to the user after the same multi-step procedure has run at least twice here, or after you had to reconstruct more than three ordered steps from records or conversation. Create or change it only with the user's request or acceptance, using the workspace-skill-create skill. Move one to `~/.agents/skills/` only when the user asks for it or accepts your proposal because a second project needs it.
 
-- [POL-056] When a task already has a plan or checklist, the parent or coordinating agent MUST re-read it and update item status whenever material progress, scope, evidence, or blockers change; when inputs are unchanged, plan, checklist, and dependency monitoring MUST remain incremental and event-driven without repeated full rescans.
-- [POL-057] Immediately before ending a response, the parent or coordinating agent MUST verify that every plan or checklist item is either completed or explicitly marked with its remaining work or blocker. The agent MUST NOT claim completion while an item is silently pending.
-- [POL-058] The parent or coordinating agent MUST update both the environment-provided plan tracker and the external cumulative checklist immediately after a delegated result is received, a phase changes, a material mutation completes, validation changes confidence, or a blocker is discovered or cleared.
-- [POL-059] A conversational progress message does not count as a checklist update. The actual tracked item and its durable cumulative record MUST reflect the same current state before further phase transitions.
-- [POL-071A] Before the main session changes work lanes and after each material child or dependency event, it MUST write a compact resume checkpoint: a `checkpoint` record via `ctx add checkpoint` (scope, owner/session identity, state, dependencies/blockers, evidence pointer, next resume action) and an updated `## State`/`## Next` in `CONTEXT.md`; the main session MUST reread the hot state before acting when it resumes. Checkpoints are incremental, concise, secret-free, and written only by the parent/main session; children report material events upward.
+## Older workspaces
 
-## FACTS.md ledger
-
-Facts are `fact` records (`ctx add fact "<title>" -t <tags>` with the statement as body); `FACTS.md` is the generated summary of them. The rules below keep their identifiers and now apply to fact records.
-
-- [POL-079] The parent or coordinating agent MUST record a fact when at least one evidence-backed reusable fact, user choice, exact identifier or path, or non-secret authority state is likely to be needed across sessions or has already triggered a repeated question. `CONTEXT.md` `## Identity` links `FACTS.md` when facts exist; `CONTEXT.md` remains the single hot-state source, and facts MUST NOT become a second narrative source.
-- [POL-079A] Only the parent or coordinating agent MAY create or change fact records; child agents MUST report candidate facts upward. Before recording a candidate, the parent or coordinator MUST validate it against its source or evidence. Each fact record MUST contain the statement as its first body line (one sentence, ≤300 characters in total body), then scope, source or evidence pointer, and freshness or expiry expectation; status is `current`, `superseded`, `disputed`, or `deferred`. Corrections are new records with `-s <old-id>`; a stale or contested fact is set `disputed`; dynamic facts MUST be revalidated when their freshness is insufficient.
-- [POL-079B] Fact records MUST record only reusable stable facts, user choices, exact identifiers or paths, and non-secret authority state, and MUST NOT contain credentials, raw secrets, plans, transient logs, commentary, or undigested tool output. Superseded or disputed history MUST be preserved rather than silently rewritten; conflicting sources MUST both remain recorded as `disputed` until resolved.
-
-## Legacy layout (pre-records workspaces)
-
-Workspaces created before this skill have a long narrative `CONTEXT.md`, optional `DETAIL.<value>.md` files, a `Detail Index` section, a hand-written `FACTS.md`, and loose top-level folders (`plans/`, `reports/`, `scripts/`, …). Until migrated: read `CONTEXT.md` as the hot state, treat each `Detail Index` entry exactly like a record `read-when` trigger (open one named DETAIL file only for its matching action, never bulk-read), read the hand-written `FACTS.md` as the fact source, and do not append further history to the legacy file — demote instead. `ctx status` flags the legacy layout; `ctx migrate` converts it losslessly: old `CONTEXT.md`, every `DETAIL.*.md`, and the hand-written `FACTS.md` become `history` records with verbatim bodies, each legacy fact becomes a `fact` record tagged `legacy` (exempt from the body cap until rewritten), every other top-level folder moves under `artifacts/`, and a fresh skeleton `CONTEXT.md` is written for the parent to fill from the records. Migration is run only when the user requests it or the parent is already rewriting that workspace.
-
-## Superseded rules
-
-`[POL-074]`, `[POL-075]`, `[POL-078A]`, `[POL-078B]`, `[POL-078C]`, `[POL-078D]`, `[POL-097]`, and the former `context-compaction` skill (`[CTX-001]`–`[CTX-022]`, including the 12,000-character consultation threshold and 9,000-character target) are replaced by the layout and rules above. Their former text was archived in the pre-refactor snapshot taken on 2026-09-04 and is no longer part of the live policy.
+If `ctx status` reports a legacy layout, read its long `CONTEXT.md` and hand-written `FACTS.md` as they are, open a `DETAIL.*.md` file only for its matching trigger, and add no history to them. Run `ctx migrate` only when the user asks or you are already rewriting that workspace. It keeps the old text as `history` records and writes a new `CONTEXT.md` for you to fill in.

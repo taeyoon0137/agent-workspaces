@@ -54,13 +54,14 @@ def workspace(key):
 
 
 def fields(text):
-    require(len(text) <= 3000 and len(text.splitlines()) <= 40 and
+    require(len(text) <= 3000 and sum(1 for s in text.split("\n") if s.strip() and not re.match("#+ ", s)) <= 40 and
             all(len(s) <= 160 for s in text.splitlines()), "Summary exceeds ctx limits.")
     parts = {}
     for block in text.split("\n## ")[1:]:
         name, _, value = block.partition("\n")
         require(name not in parts, "Duplicate section.")
         parts[name] = value.strip()
+    require(all(k in parts for k in FIELDS), "Missing section. The summary needs: " + ", ".join(FIELDS))
     return {k: parts[k] for k in FIELDS}
 
 
@@ -71,13 +72,35 @@ def write(path, data):
     os.replace(f.name, path)
 
 
+def receipt(folder):
+    head = folder / ".handoff"
+    return head.read_text().strip() if head.exists() else ""
+
+
+def destination(obj, token):
+    """The local record a packet belongs to. A project summary goes back to the project folder it left."""
+    folder = workspace(obj["task"])
+    project_folder = folder.parent.parent
+    # Match receipts, not paths. Both machines may use the same path for different records.
+    head = receipt(project_folder)
+    return project_folder if head and head in (token, obj["base"]) else folder
+
+
+def superseded(obj, token):
+    """True when the project record already holds a later version of this packet."""
+    head = receipt(workspace(obj["task"]).parent.parent)
+    while head and (STORE / head).is_file():
+        head = json.loads((STORE / head).read_bytes())["base"]
+        if head == token:
+            return True
+    return False
+
+
 def packet(key, folder):
     body = fields((folder / "CONTEXT.md").read_text())
     require(all(body.values()) and not any(v.startswith("- (") for v in body.values()),
             "Complete the task summary first.")
-    head = folder / ".handoff"
-    base = head.read_text().strip() if head.exists() else ""
-    return dict(task=key, project=project(), base=base, commit=git("rev-parse", "HEAD"),
+    return dict(task=key, project=project(), base=receipt(folder), commit=git("rev-parse", "HEAD"),
                 dirty=bool(git("status", "--porcelain")), summary=body)
 
 
@@ -99,16 +122,17 @@ def accept(token, confirm=None):
     require(digest(raw) == token, "Damaged packet.")
     obj = json.loads(raw)
     require(obj["project"] == project(), "Different Git project.")
-    folder = workspace(obj["task"])
+    require(not superseded(obj, token), "The project record already holds a later version.")
+    folder = destination(obj, token)
+    key = obj["task"] if folder.name == obj["task"] else ""
     guard = lock(obj["task"])
-    head = folder / ".handoff"
-    base = head.read_text().strip() if head.exists() else ""
+    base = receipt(folder)
     require(not obj["dirty"] and obj["commit"] == git("rev-parse", "HEAD")
             and not git("status", "--porcelain"), "Uncommitted work or revision mismatch. Review only.")
     path = folder / "CONTEXT.md"
     if token == base:
         require(fields(path.read_text()) == obj["summary"], "Local task changed. Review both.")
-        print("Already accepted:", obj["task"])
+        print("Already accepted:", key or path)
         return
     require(set(obj["summary"]) == set(FIELDS) and all(isinstance(v, str) and v.strip()
             and "\n## " not in v for v in obj["summary"].values()), "Invalid summary.")
@@ -134,8 +158,8 @@ def accept(token, confirm=None):
         confirm()
         require(before == path.read_text(), "Task changed during transfer.")
     write(path, text.encode())
-    write(head, token.encode())
-    print("Resume with CTX_TASK_ID=" + obj["task"] + ". Recheck permissions.")
+    write(folder / ".handoff", token.encode())
+    print((f"Resume with CTX_TASK_ID={key}." if key else f"Updated the project record. Read {path}.") + " Recheck permissions.")
 
 
 def describe(task, summary, **metadata):
@@ -223,9 +247,7 @@ def pull(peer, selection):
     token = digest(data)
     require(obj["project"] == project() and len(data) <= 20000, "Wrong project or oversized data.")
     write(inbox(token), data)
-    folder = workspace(obj["task"])
-    head = folder / ".handoff"
-    if head.exists() and obj["base"] == head.read_text().strip():
+    if obj["base"] and obj["base"] == receipt(destination(obj, token)):
         prior = json.loads(inbox(obj["base"]).read_bytes())
         if prior["summary"] == obj["summary"] and prior["commit"] == obj["commit"]:
             accept(obj["base"])
@@ -270,9 +292,9 @@ def main():
         for p in STORE.glob("?" * 64):
             obj = json.loads(p.read_bytes())
             if obj["project"] == current:
-                head = workspace(obj["task"]) / ".handoff"
-                current_head = head.read_text().strip() if head.exists() else ""
-                status = ("current" if current_head == p.name else
+                current_head = receipt(destination(obj, p.name))
+                status = ("superseded" if superseded(obj, p.name) else
+                          "current" if current_head == p.name else
                           "candidate" if current_head == obj["base"] else "review")
                 describe(obj["task"], obj["summary"], digest=p.name, commit=obj["commit"][:12],
                          status=status)

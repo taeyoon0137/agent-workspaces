@@ -8,10 +8,6 @@ This repository redistributes the following works. Each is used under the MIT Li
 | `skills/ponytail/`, `skills/ponytail-review/` | https://github.com/dietrichgebert/ponytail (`skills/ponytail/`, `skills/ponytail-review/`) | Copyright (c) 2026 DietrichGebert |
 | `skills/find-skills/` | https://github.com/vercel-labs/skills (`skills/find-skills/`) | Copyright (c) 2026 Vercel, Inc. |
 
-The always-on summaries in `AGENTS.md` ("Output style" and "Lazy senior dev ladder") are condensed from the i-have-adhd and ponytail skills above.
-
-The "Core Working Principles" section of `AGENTS.md` is adapted and condensed from Andrej Karpathy's LLM coding guidelines as collected in https://github.com/multica-ai/andrej-karpathy-skills (`CLAUDE.md`). That repository declares no license; the text here is a shortened restatement of its four principles and is included with attribution.
-
 ## MIT License (applies to each entry above)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

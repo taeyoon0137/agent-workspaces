@@ -38,7 +38,8 @@ def refresh(origin):
     target = git("rev-parse", "refs/remotes/origin/main")
     if target == git("rev-parse", "HEAD"):
         return "current"
-    git("merge-base", "--is-ancestor", "HEAD", target)
+    if git("merge-base", "HEAD", target) != git("rev-parse", "HEAD"):
+        return "unpushed or divergent commits"
     if not clean():
         return "checkout changed during fetch"
     git("merge", "--ff-only", "--no-overwrite-ignore", "--no-edit", target)

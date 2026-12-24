@@ -48,6 +48,8 @@ def observe(command, idle, interval, limit):
         try:
             event = probe(command, min(left, limit))
             status = event.get("state")
+            if status == "needs-input":
+                return status, 3
             if status in ("done", "failed", "cancelled"):
                 return status, 0 if status == "done" else 1
             if status not in ("running", "unknown"):
